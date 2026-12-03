@@ -18,8 +18,10 @@
 | REQ-05 | Give EX/MEM forwarding priority over MEM/WB forwarding for the most recent available result. | Simulation |
 | REQ-06 | Prevent forwarding from destination register $0. | Simulation |
 | REQ-07 | Reduce the number of NOP instructions and clock cycles. | Waveform Comparison |
-| REQ-08 | Produce the same final register and memory values as the original pipeline. | Simulation |
+| REQ-08 | Preserve the final register and memory values of the original pipeline. | Simulation |
 | REQ-09 | Prevent forwarding the EX/MEM ALU result as loaded data during an LW instruction. | Simulation |
+| REQ-10 | Support forwarding between dependent arithmetic and logical instructions. | Simulation |
+| REQ-11 | Initialize pipeline registers and control signals to prevent unknown values during simulation. | Waveform Analysis |
 
 ## Architecture
 
@@ -36,6 +38,14 @@ The original pipeline requires NOP instructions between dependent instructions b
 | Execute (EX) | `execute` | Selects the forwarded data, performs the ALU operation, and calculates the branch address. |
 | Memory (MEM) | `mem_stage` | Reads or writes data memory and determines if a branch should happen. |
 | Writeback (WB) | `writeback` | Selects the memory data or ALU result and sends it to the Register File and forwarding path. |
+
+### Data Hazards
+
+The original Full Pipeline does not implement hardware-based data forwarding. A read-after-write (RAW) data hazard occurs when an instruction needs the result of a previous instruction that has not completed the Writeback stage.
+
+The original instruction memory contained 24 entries, of which only seven were useful LW and ADD instructions. The remaining 17 entries were NOP-like instructions, including placeholders after the last useful instruction.
+
+The objective of this optimization is to reduce unnecessary NOP instructions while maintaining correct instruction execution.
 
 ### Forwarding Unit
 
@@ -62,25 +72,6 @@ Each instruction still passes through the five stages of the pipeline. However, 
 The EX/MEM ALU result and the selected MEM/WB writeback data are sent back to the Execute stage. The forwarding multiplexers select the correct values before the ALU performs its operation.
 
 The forwarded second register operand is also passed to the EX/MEM latch so it can be used as write data for SW instructions.
-
-### Test Program
-
-The instruction memory from the original Full Pipeline was modified to reduce the number of NOP instructions between dependent ADD instructions.
-
-| Instruction | Assembly | Expected Result |
-|---|---|---|
-| `8c010001` | `lw $1, 1($0)` | $1 = 1 |
-| `8c020002` | `lw $2, 2($0)` | $2 = 2 |
-| `8c030003` | `lw $3, 3($0)` | $3 = 3 |
-| `80000000` | `nop` | No change |
-| `80000000` | `nop` | No change |
-| `00220820` | `add $1, $1, $2` | $1 = 1 + 2 = 3 |
-| `80000000` | `nop` | No change |
-| `00230820` | `add $1, $1, $3` | $1 = 3 + 3 = 6 |
-| `00210820` | `add $1, $1, $1` | $1 = 6 + 6 = 12 |
-| `00200820` | `add $1, $1, $0` | $1 = 12 + 0 = 12 |
-
-The final register values should remain the same as the original Full Pipeline.
 
 ## Implementation
 
@@ -125,58 +116,171 @@ The Decode stage and ID/EX latch were modified to pass the Rs register address (
 
 `mips_pipeline.v` connects the ALU result, destination register addresses, RegWrite signals, and selected writeback data from the later stages back to the Execute stage.
 
+During simulation, unknown X values were observed in both the original and optimized pipelines. Changes were made to the ALU, reset connections, and pipeline register initialization.
+
+After rerunning the simulations, the displayed unknown values were eliminated while maintaining the correct final register values.
+
 ## Verification
 
 ### Verification Strategy
 
-Behavioral Simulation in Vivado is used to compare the original Full Pipeline with the optimized pipeline. Both pipelines perform the same LW and ADD operations, but the optimized pipeline uses fewer NOP instructions.
+Behavioral Simulation in Vivado is used to compare the original Full Pipeline with the optimized pipeline.
 
-The Register File values, ALU results, forwarding control signals, and number of clock cycles are compared to determine if the optimization improves performance without affecting correctness.
+Both pipelines execute the same useful LW and ADD instructions. The Register File values, ALU results, forwarding control signals, and number of clock cycles are compared to determine whether the optimization improves performance without affecting correctness.
 
-### Testbench and Waveform
+Additional arithmetic and logical instructions are tested using a modified example from Section 4.8 of the textbook, Data Hazards: Forwarding versus Stalling.
+
+### Test 1: Original Instruction Sequence
+
+The instruction memory from the original Full Pipeline was modified to reduce the number of NOP instructions between dependent ADD instructions.
+
+| Instruction | Assembly | Expected Result |
+|---|---|---|
+| `8c010001` | `lw $1, 1($0)` | $1 = 1 |
+| `8c020002` | `lw $2, 2($0)` | $2 = 2 |
+| `8c030003` | `lw $3, 3($0)` | $3 = 3 |
+| `80000000` | `nop` | No change |
+| `80000000` | `nop` | No change |
+| `00220820` | `add $1, $1, $2` | $1 = 3 |
+| `80000000` | `nop` | No change |
+| `00230820` | `add $1, $1, $3` | $1 = 6 |
+| `00210820` | `add $1, $1, $1` | $1 = 12 |
+| `00200820` | `add $1, $1, $0` | $1 = 12 |
+
+The expected final register values are:
+
+| Register | Expected Value |
+|---|---|
+| $0 | 0 |
+| $1 | 12 |
+| $2 | 2 |
+| $3 | 3 |
+
+### NOP Configuration Testing
+
+Three different instruction memory configurations were tested to determine how many NOP instructions could be removed without affecting correctness.
+
+| Test Configuration | Final Value of $1 | Result |
+|---|---|---|
+| No NOPs between useful instructions | 10 | Fail |
+| One NOP after the LW instructions | 2 | Fail |
+| Two NOPs after the LW instructions | 12 | Pass |
+
+The results show that forwarding can resolve dependencies between ADD instructions, but additional NOP instructions are still required for load-use hazards in our current implementation.
+
+### Original Full Pipeline Waveform
 
 The first timing diagram shows the original Full Pipeline without data forwarding. NOP instructions are placed between dependent instructions to allow the previous results to reach the Writeback stage.
 
 ![Original Full Pipeline](images/Full_pipeline.png)
 
-The second timing diagram shows the optimized pipeline with data forwarding. Dependent ADD instructions can execute with fewer NOP instructions because the ALU results are forwarded directly to the Execute stage.
+The final useful instruction completes Writeback at approximately 235 ns.
+
+### Optimized Pipeline Waveform
+
+The second timing diagram shows the optimized pipeline with data forwarding. Dependent ADD instructions can execute closer together because ALU results are forwarded directly to the Execute stage.
 
 ![Optimized Pipeline with Data Forwarding](images/Optimized_data_forwarding.png)
 
-The testbench can be found [here](testbench/mips_pipeline_tb.v).
+The final useful instruction completes Writeback at approximately 135 ns.
 
-### Expected Results
+During simulation, `ForwardA` selected `00`, `01`, and `10`, while `ForwardB` selected `00` and `10`. This confirms that the forwarding paths were selected during instruction execution.
 
-| Test Case | Expected Result |
-|---|---|
-| Reset | All registers start at 0. |
-| `lw $1, 1($0)` | $1 = 1 |
-| `lw $2, 2($0)` | $2 = 2 |
-| `lw $3, 3($0)` | $3 = 3 |
-| `add $1, $1, $2` | $1 = 3 |
-| `add $1, $1, $3` | $1 = 6 |
-| `add $1, $1, $1` | $1 = 12 |
-| `add $1, $1, $0` | $1 = 12 |
-| EX/MEM Forwarding | ForwardA or ForwardB = `10`. |
-| MEM/WB Forwarding | ForwardA or ForwardB = `01`. |
-| Forwarding Priority | The most recent available result is selected. |
-| Register Zero | $0 remains 0. |
+The final register values remained $1 = 12, $2 = 2, and $3 = 3, matching the original pipeline.
+
+### Test 2: Textbook-Based Instruction Sequence
+
+An additional instruction sequence was selected from Section 4.8 of the textbook to verify dependencies between different arithmetic and logical instructions.
+
+The original textbook example was modified to use the initial register values provided by our data memory.
+
+Three LW instructions are used to initialize registers $1, $2, and $3. Three NOP instructions are placed after the LW instructions to allow the loaded values to become available.
+
+No NOP instructions are placed between the SUB, AND, OR, and ADD instructions.
+
+| Instruction | Assembly | Expected Result |
+|---|---|---|
+| `8c010001` | `lw $1, 1($0)` | $1 = 1 |
+| `8c020002` | `lw $2, 2($0)` | $2 = 2 |
+| `8c030003` | `lw $3, 3($0)` | $3 = 3 |
+| `80000000` | `nop` | No change |
+| `80000000` | `nop` | No change |
+| `80000000` | `nop` | No change |
+| `00612022` | `sub $4, $3, $1` | $4 = 2 |
+| `00832824` | `and $5, $4, $3` | $5 = 2 |
+| `00243025` | `or $6, $1, $4` | $6 = 3 |
+| `00a63820` | `add $7, $5, $6` | $7 = 5 |
+
+### Register Dependencies
+
+| Instruction | Dependency | Forwarding Path |
+|---|---|---|
+| `sub $4, $3, $1` | Uses the values loaded by LW. | Register File |
+| `and $5, $4, $3` | Uses the result of SUB. | EX/MEM |
+| `or $6, $1, $4` | Uses the result of SUB. | MEM/WB |
+| `add $7, $5, $6` | Uses the results of AND and OR. | MEM/WB and EX/MEM |
+
+The final ADD instruction tests forwarding from both EX/MEM and MEM/WB at the same time.
+
+### Textbook-Based Simulation Results
+
+| Register | Expected Value | Actual Value | Result |
+|---|---|---|---|
+| $1 | 1 | 1 | Pass |
+| $2 | 2 | 2 | Pass |
+| $3 | 3 | 3 | Pass |
+| $4 | 2 | 2 | Pass |
+| $5 | 2 | 2 | Pass |
+| $6 | 3 | 3 | Pass |
+| $7 | 5 | 5 | Pass |
+
+Both `ForwardA` and `ForwardB` were observed selecting the `01` and `10` forwarding paths during simulation.
+
+The final register values matched the expected results, and no unknown X values were observed in the displayed timing diagram.
+
+This verifies that the forwarding implementation can handle dependencies between SUB, AND, OR, and ADD instructions without requiring NOPs between them.
+
+The SW instruction from the original textbook example was excluded because its memory address had not been verified with our data memory.
 
 ### Performance Comparison
+
+The performance of the optimized pipeline was measured using the last useful instruction completing the Writeback stage.
+
+Both simulations used the same 10 ns clock period.
 
 | Measurement | Original Pipeline | Optimized Pipeline |
 |---|---|---|
 | Data Forwarding | Not implemented | Implemented |
 | EX/MEM Forwarding | No | Yes |
 | MEM/WB Forwarding | No | Yes |
-| NOPs Between Dependent ALU Instructions | Required | Reduced |
-| Back-to-Back Dependent ADD Instructions | Not supported without NOPs | Supported |
-| Expected Final Value of $1 | 12 | 12 |
-| Expected Final Value of $2 | 2 | 2 |
-| Expected Final Value of $3 | 3 | 3 |
+| Useful Instructions | 7 | 7 |
+| Clock Period | 10 ns | 10 ns |
+| Final Useful Writeback | 235 ns | 135 ns |
+| Clock Cycles | 23 | 13 |
+| Final Value of $1 | 12 | 12 |
+| Final Value of $2 | 2 | 2 |
+| Final Value of $3 | 3 | 3 |
 | Automatic Pipeline Stalling | No | No |
 
-The objective of the optimization is to reduce the number of clock cycles required to complete the same operations while maintaining the correct register values.
+Clock cycle reduction:
+
+```
+23 - 13 = 10 clock cycles
+```
+
+Percentage reduction:
+
+```
+(23 - 13) / 23 × 100 = 43.48%
+```
+
+Execution speedup at the same clock period:
+
+```
+23 / 13 = 1.77x
+```
+
+The optimized pipeline reduces the number of clock cycles required to complete the original instruction sequence by approximately **43.5%**, achieving a **1.77x execution speedup** at the same simulated clock period while maintaining the correct final register values.
 
 ## Reproduction Instructions
 
@@ -197,6 +301,10 @@ The objective of the optimization is to reduce the number of clock cycles requir
 7. Add ForwardA, ForwardB, ALU results, and the Register File values to the waveform.
 8. Restart and rerun the simulation.
 9. Compare the results and clock cycles with the original Full Pipeline.
+10. Replace the instruction sequence in `instr.mem` with the textbook-based test sequence to verify additional forwarding conditions.
+11. Preserve sufficient trailing NOP entries to allow the final useful instruction to complete Writeback.
+
+The testbench can be found [here](testbench/mips_pipeline_tb.v).
 
 ## Repository Organization
 
@@ -243,8 +351,27 @@ Optimization/
 
 ## Known Issues and Future Improvements
 
-The optimized pipeline implements hardware-based data forwarding but does not include an automatic hazard detection and stalling unit. Load-use hazards may still require NOP instructions because the loaded data is not available immediately after the Execute stage.
+- **Load-use hazards:** Forwarding alone cannot resolve all dependencies involving LW instructions. Two NOPs were required after the LW instructions in the original test sequence, while three were required in the textbook-based test.
+- **Hazard detection:** An automatic hazard detection unit could be implemented to stall the pipeline when the required data is not available.
+- **Control hazards:** Branch prediction and pipeline flushing could be implemented to improve branch instruction performance.
+- **Additional verification:** More test programs involving SW, BEQ, and different register dependencies could be used to further verify the forwarding implementation.
+- **Critical path delay:** Additional forwarding logic and multiplexers may increase the critical path delay. Timing analysis could be performed to determine how the optimization affects the maximum clock frequency.
 
-A hazard detection unit could be added in the future to automatically stall the pipeline when the required data is not available. Branch prediction and pipeline flushing could also be implemented to reduce control hazards.
+## Conclusion
 
-The additional forwarding logic and multiplexers may increase the critical path delay. Timing analysis could be performed to determine how the optimization affects the maximum clock frequency of the processor.
+Hardware-based data forwarding was successfully implemented in the five-stage MIPS pipeline. The forwarding unit allows results from the EX/MEM and MEM/WB stages to be sent directly to the Execute stage, reducing unnecessary NOP instructions between dependent arithmetic instructions.
+
+The optimized pipeline completed the original instruction sequence in 13 clock cycles compared to 23 clock cycles in the original pipeline, resulting in a 43.5% reduction in clock cycles.
+
+Additional textbook-based testing verified forwarding between SUB, AND, OR, and ADD instructions. Both forwarding paths were used, and the final register values matched the expected results.
+
+Although load-use hazards still require manually inserted NOP instructions, the optimization improves pipeline performance while maintaining correct results for the tested instruction sequences.
+
+## References
+
+- Patterson and Hennessy, Computer Organization and Design, Section 4.8: Data Hazards: Forwarding versus Stalling.
+- ECE 4300 Multicycle and Hazard lecture slides.
+- ECE 4300 Instruction Set Architecture lecture slides.
+- MIPS Converter.
+- Xilinx Vivado Behavioral Simulation.
+- ChatGPT (assistance with instruction translation and understanding forwarding concepts).
