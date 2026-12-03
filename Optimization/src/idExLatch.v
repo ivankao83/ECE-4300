@@ -1,3 +1,4 @@
+
 `timescale 1ns / 1ps
 module idExLatch(
     input wire clk,
@@ -33,6 +34,23 @@ module idExLatch(
     output reg [4:0] instr_bits_15_11_out, // rd
     output reg [5:0] funct_out
 );
+
+    // Initialize all pipeline registers to zero
+    initial begin
+        wb_out = 0;
+        mem_out = 0;
+        ctl_out = 0;
+
+        npc_out = 0;
+        readdat1_out = 0;
+        readdat2_out = 0;
+        sign_ext_out = 0;
+
+        instr_bits_25_21_out = 0; // rs used for forwarding
+        instr_bits_20_16_out = 0;
+        instr_bits_15_11_out = 0;
+        funct_out = 0;
+    end
 
     always @(posedge clk) begin
         if (rst) begin

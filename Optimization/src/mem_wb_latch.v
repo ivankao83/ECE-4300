@@ -1,6 +1,7 @@
 `timescale 1ns / 1ps
 module mem_wb_latch(
     input wire clk,
+    input wire rst,
     input wire [1:0] control_wb_in,
     input wire [31:0] read_data_in,
     input wire [31:0] alu_result_in,

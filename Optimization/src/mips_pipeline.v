@@ -114,6 +114,7 @@ module mips_pipeline(
     //Stage 4 - Memory
     mem_stage memory0(
         .clk(clk),
+        .rst(rst),
         .ALUResult(ex_mem_alu_result),
         .WriteData(ex_mem_write_data),
         .WriteReg(ex_mem_write_reg),

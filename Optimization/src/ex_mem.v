@@ -1,3 +1,4 @@
+
 `timescale 1ns / 1ps
 /*
 Latch receives the results and control signals from the Execute stage,
@@ -21,6 +22,20 @@ module ex_mem(
     output reg [31:0] alu_result, rdata2out,
     output reg [4:0] five_bit_muxout
 );
+
+    //initializes the pipeline registers to zero
+    initial begin
+        wb_ctlout = 0;
+        branch = 0;
+        memread = 0;
+        memwrite = 0;
+
+        add_result = 0;
+        zero = 0;
+        alu_result = 0;
+        rdata2out = 0;
+        five_bit_muxout = 0;
+    end
 
     //stores the values on the rising edge of the clock
     always @(posedge clk) begin

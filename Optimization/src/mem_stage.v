@@ -3,6 +3,7 @@
 //Takes the results from Execute and passes them to Writeback
 module mem_stage(
     input wire clk,
+    input wire rst,
     input wire [31:0] ALUResult,
     input wire [31:0] WriteData,
     input wire [4:0] WriteReg,
@@ -30,6 +31,7 @@ module mem_stage(
     //reads or writes data in memory
     data_memory data_memory4(
         .clk(clk),
+       
         .addr(ALUResult),
         .write_data(WriteData),
         .memwrite(MemWrite),
@@ -40,6 +42,7 @@ module mem_stage(
     //stores the results for Writeback
     mem_wb_latch mem_wb4(
         .clk(clk),
+        .rst(rst),
         .control_wb_in(WBControl),
         .read_data_in(read_data_in),
         .alu_result_in(ALUResult),

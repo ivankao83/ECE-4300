@@ -23,7 +23,7 @@ always@(*) begin
         ALUand: result = a & b;
         ALUor:  result = a | b;
         ALUslt: result = a < b ? 32'd1 - sign_mismatch : 32'd0 + sign_mismatch;
-        default: result = 32'bx;
+        default: result = 32'b0;
     endcase
 end
 
